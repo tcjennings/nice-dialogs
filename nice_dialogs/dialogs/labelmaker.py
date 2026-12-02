@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from enum import Enum, EnumType, IntFlag, StrEnum, auto
-from functools import partial
+from functools import partial, wraps
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
@@ -23,6 +23,27 @@ SORTABLE_AVAILABLE = find_spec("nicegui.elements.sortable") is not None
 """Module-level constant for whether the sortable component is available, which
 dependson NiceGUI >= 3.11.
 """
+
+
+def empty_as_str(check: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """Wrap a text input validator so that it receives `""` instead of `None`.
+
+    A cleared text input holds `None` before NiceGUI 4.0 and `""` since. Wrapped
+    validators see `""` on every version, so they can treat the value as a string.
+    The wrapper returns whatever the validator returns, so async validators work.
+
+    Notes
+    -----
+    This wrapper is only needed while NiceGUI 3.x is supported. Once the minimum
+    NiceGUI version is 4.0 or later, cleared text inputs already hold `""`, so
+    this function and its use in `LabelMakerDialog.dialog_layout` can be removed.
+    """
+
+    @wraps(check)
+    def wrapper(value: Any) -> Any:
+        return check("" if value is None else value)
+
+    return wrapper
 
 
 class DialogOptions(IntFlag):
@@ -105,6 +126,10 @@ class LabelMakerDialog(ui.dialog):
 
         Once populated, the dialog handles all values as strings, and results
         are not cast back to the original types.
+
+        Validators of text inputs always receive a string: a cleared input is
+        passed to them as `""`, whatever empty value the installed NiceGUI version
+        uses. Validators of select inputs receive `None` when nothing is selected.
         """
         super().__init__()
         self.dialog_title = dialog_title
@@ -175,6 +200,14 @@ class LabelMakerDialog(ui.dialog):
 
                     if DialogOptions.USE_DEFAULT_VALIDATOR in self.model.options:
                         validators |= self.model.default_validator
+
+                    # Text input validators always receive a string. Remove this
+                    # once NiceGUI 3.x is no longer supported (see `empty_as_str`).
+                    if isinstance(input_element, ui.input):
+                        validators = {
+                            message: empty_as_str(check)
+                            for message, check in validators.items()
+                        }
 
                     input_element.validation = validators
 
