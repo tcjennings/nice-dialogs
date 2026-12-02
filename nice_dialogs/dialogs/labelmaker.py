@@ -4,25 +4,10 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from enum import Enum, EnumType, IntFlag, StrEnum, auto
 from functools import partial, wraps
-from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from nicegui import ui
-
-# SortableJS support is added in NiceGUI 3.11
-if TYPE_CHECKING:
-    if find_spec("nicegui.elements.sortable") is not None:
-        from nicegui.events import (  # type: ignore[attr-defined, unused-ignore]
-            SortableEventArguments,
-        )
-    else:
-        type SortableEventArguments = Any  # type: ignore[no-redef]
-
-
-SORTABLE_AVAILABLE = find_spec("nicegui.elements.sortable") is not None
-"""Module-level constant for whether the sortable component is available, which
-dependson NiceGUI >= 3.11.
-"""
+from nicegui.events import SortableEventArguments
 
 
 def empty_as_str(check: Callable[[Any], Any]) -> Callable[[Any], Any]:
@@ -135,7 +120,7 @@ class LabelMakerDialog(ui.dialog):
         self.dialog_title = dialog_title
         self.model = LabelMakerModel(**kwargs)
 
-        if SORTABLE_AVAILABLE and allow_sorting:
+        if allow_sorting:
             self.model.options |= DialogOptions.ALLOW_SORTABLE
 
         if use_default_validator:
@@ -274,12 +259,6 @@ class LabelMakerDialog(ui.dialog):
                             "Delete"
                         ).mark("delete")
 
-        # We only make the list sortable if the option is enabled, which is
-        # possible only when nicegui supports it, but for type checking
-        # we also assert that the make_sortable method is present anyway
-        if TYPE_CHECKING:
-            assert hasattr(list_container, "make_sortable")
-
         if DialogOptions.ALLOW_SORTABLE in self.model.options:
             list_container.make_sortable(handle=".handle", on_end=self.handle_sortable)
 
@@ -300,10 +279,6 @@ class LabelMakerDialog(ui.dialog):
 
     def handle_sortable(self, e: SortableEventArguments) -> None:
         """Updates the model when the label list is sorted on the client side."""
-        # If the event doesn't support the necessary attributes, make this a no-op.
-        if not hasattr(e, "old_index") or not hasattr(e, "new_index"):
-            return
-
         try:
             shifting_item = self.model.values.pop(e.old_index)
             self.model.values.insert(e.new_index, shifting_item)

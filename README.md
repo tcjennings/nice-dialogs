@@ -27,7 +27,7 @@ The dialog returns a NiceGUI `FileUpload` object for the consumer to dereference
 
 - uv. This project is managed by [uv](https://astral.sh/uv)
 - Python >= 3.13.
-- NiceGUI >= 3.16.
+- NiceGUI >= 3.19.
 
 ## Examples
 
