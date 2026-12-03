@@ -1,28 +1,34 @@
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from enum import Enum, EnumType, IntFlag, StrEnum, auto
-from functools import partial
-from importlib.util import find_spec
+from functools import partial, wraps
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from nicegui import ui
-
-# SortableJS support is added in NiceGUI 3.11
-if TYPE_CHECKING:
-    if find_spec("nicegui.elements.sortable") is not None:
-        from nicegui.events import (  # type: ignore[attr-defined, unused-ignore]
-            SortableEventArguments,
-        )
-    else:
-        type SortableEventArguments = Any  # type: ignore[no-redef]
+from nicegui.events import SortableEventArguments
 
 
-SORTABLE_AVAILABLE = find_spec("nicegui.elements.sortable") is not None
-"""Module-level constant for whether the sortable component is available, which
-dependson NiceGUI >= 3.11.
-"""
+def empty_as_str(check: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """Wrap a text input validator so that it receives `""` instead of `None`.
+
+    A cleared text input holds `None` before NiceGUI 4.0 and `""` since. Wrapped
+    validators see `""` on every version, so they can treat the value as a string.
+    The wrapper returns whatever the validator returns, so async validators work.
+
+    Notes
+    -----
+    This wrapper is only needed while NiceGUI 3.x is supported. Once the minimum
+    NiceGUI version is 4.0 or later, cleared text inputs already hold `""`, so
+    this function and its use in `LabelMakerDialog.dialog_layout` can be removed.
+    """
+
+    @wraps(check)
+    def wrapper(value: Any) -> Any:
+        return check("" if value is None else value)
+
+    return wrapper
 
 
 class DialogOptions(IntFlag):
@@ -105,12 +111,16 @@ class LabelMakerDialog(ui.dialog):
 
         Once populated, the dialog handles all values as strings, and results
         are not cast back to the original types.
+
+        Validators of text inputs always receive a string: a cleared input is
+        passed to them as `""`, whatever empty value the installed NiceGUI version
+        uses. Validators of select inputs receive `None` when nothing is selected.
         """
         super().__init__()
         self.dialog_title = dialog_title
         self.model = LabelMakerModel(**kwargs)
 
-        if SORTABLE_AVAILABLE and allow_sorting:
+        if allow_sorting:
             self.model.options |= DialogOptions.ALLOW_SORTABLE
 
         if use_default_validator:
@@ -175,6 +185,14 @@ class LabelMakerDialog(ui.dialog):
 
                     if DialogOptions.USE_DEFAULT_VALIDATOR in self.model.options:
                         validators |= self.model.default_validator
+
+                    # Text input validators always receive a string. Remove this
+                    # once NiceGUI 3.x is no longer supported (see `empty_as_str`).
+                    if isinstance(input_element, ui.input):
+                        validators = {
+                            message: empty_as_str(check)
+                            for message, check in validators.items()
+                        }
 
                     input_element.validation = validators
 
@@ -241,12 +259,6 @@ class LabelMakerDialog(ui.dialog):
                             "Delete"
                         ).mark("delete")
 
-        # We only make the list sortable if the option is enabled, which is
-        # possible only when nicegui supports it, but for type checking
-        # we also assert that the make_sortable method is present anyway
-        if TYPE_CHECKING:
-            assert hasattr(list_container, "make_sortable")
-
         if DialogOptions.ALLOW_SORTABLE in self.model.options:
             list_container.make_sortable(handle=".handle", on_end=self.handle_sortable)
 
@@ -267,10 +279,6 @@ class LabelMakerDialog(ui.dialog):
 
     def handle_sortable(self, e: SortableEventArguments) -> None:
         """Updates the model when the label list is sorted on the client side."""
-        # If the event doesn't support the necessary attributes, make this a no-op.
-        if not hasattr(e, "old_index") or not hasattr(e, "new_index"):
-            return
-
         try:
             shifting_item = self.model.values.pop(e.old_index)
             self.model.values.insert(e.new_index, shifting_item)
